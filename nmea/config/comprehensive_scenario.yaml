@@ -1,0 +1,128 @@
+simulation:
+  time_factor: 1.0
+  update_interval: 1.0
+  duration: 300
+  enable_gps: true
+  enable_ais: true
+  gps_update_interval: 1.0
+  ais_update_interval: 0.5
+  log_level: "INFO"
+  enable_trace_logging: true
+
+scenario:
+  name: sf_bay_demo
+  description: "Multi-vessel simulation in San Francisco Bay with Class B and AtoN"
+  area:
+    lat_min: 37.7 
+    lat_max: 37.9
+    lon_min: -122.5
+    lon_max: -122.3
+  vessels:
+    - template: 'container_ship' # Class A
+      mmsi: 367001234
+      name: 'EVER FORWARD'
+      position: {latitude: 37.8, longitude: -122.4}
+      initial_heading: 90
+      initial_speed: 0.0
+    - template: 'tanker' # Class A
+      mmsi: 367005678
+      name: 'CHEVRON STAR'
+      position: {latitude: 37.75, longitude: -122.45}
+      initial_heading: 270
+      initial_speed: 0.0
+    - template: 'fishing_vessel' # Class A
+      mmsi: 367009012
+      name: 'PACIFIC DAWN'
+      position: {latitude: 37.85, longitude: -122.35}
+      movement:
+        pattern: 'random_walk'
+        bounds:
+          lat_min: 37.8
+          lat_max: 37.9
+          lon_min: -122.4
+          lon_max: -122.3
+    - template: 'pilot_vessel' # Class A
+      mmsi: 367003456
+      name: 'SF PILOT 1'
+      position: {latitude: 37.82, longitude: -122.42}
+      movement:
+        pattern: 'circular'
+        circle:
+          center: {latitude: 37.82, longitude: -122.42}
+          radius: 500  # meters
+    - template: 'pleasure_craft' # Class B
+      mmsi: 368000001
+      name: 'BAY CRUISER'
+      position: {latitude: 37.78, longitude: -122.38}
+      initial_heading: 45
+      initial_speed: 0.0
+      movement:
+        pattern: 'waypoint'
+        waypoints:
+          - {latitude: 37.78, longitude: -122.38}
+          - {latitude: 37.79, longitude: -122.37}
+          - {latitude: 37.77, longitude: -122.36}
+        loop: true
+    - template: 'sar_aircraft' # Class A; SAR Aircraft
+      mmsi: 111367001
+      name: 'COAST GUARD 6502'
+      position: {'latitude': 37.7, 'longitude': -122.5}
+      initial_heading: 45
+      initial_speed: 0.0
+      altitude: 1000.0
+      movement:
+        pattern: 'linear'
+  base_stations:
+    - mmsi: 3669999
+      name: 'SF_BASE_1'
+      position: {latitude: 37.8, longitude: -122.4}
+  aids_to_navigation:
+    - mmsi: 993670001
+      name: 'SF_ATON_EAST_CHANNEL_BUOY'
+      aid_type: 3 # Corresponds to STARBOARD_HAND_MARK
+      position: {latitude: 37.81, longitude: -122.36}
+      epfd_type: 1 # Corresponds to GPS
+      virtual_aton: false
+      off_position: false
+      dimensions:
+        to_bow: 2
+        to_stern: 2
+        to_port: 2
+        to_starboard: 2
+    - mmsi: 993670002
+      name: 'SF_ATON_BRIDGE_CENTER_VIRTUAL'
+      aid_type: 20 # Corresponds to REFERENCE_POINT
+      position: {latitude: 37.8197, longitude: -122.4783}
+      epfd_type: 1 # Corresponds to GPS
+      virtual_aton: true
+      off_position: false
+
+outputs:
+  - type: 'file'
+    enabled: true
+    config:
+      filename: 'logs/nmea_ais_output.log'
+      max_size_mb: 10
+      backup_count: 3
+  - type: 'tcp'
+    enabled: true
+    config:
+      host: '0.0.0.0'
+      port: 10110
+      max_clients: 5
+  - type: 'udp'
+    enabled: true
+    config:
+      host: '127.0.0.1'
+      port: 10111
+      broadcast: true
+  - type: 'serial'
+    enabled: false
+    config:
+      port: "/dev/pts/8"  # Example for Linux. Windows: "COM1", macOS: "/dev/cu.usbserial-XYZ"
+      baudrate: 9600
+      bytesize: "EIGHTBITS" # Or 5, 6, 7, "FIVEBITS", "SIXBITS", "SEVENBITS"
+      parity: "PARITY_NONE" # Or "PARITY_EVEN", "PARITY_ODD", "PARITY_MARK", "PARITY_SPACE"
+      stopbits: "STOPBITS_ONE" # Or 1.5, 2, "STOPBITS_ONE_POINT_FIVE", "STOPBITS_TWO"
+      timeout: 1.0          # Read timeout in seconds (float or null)
+      write_timeout: 1.0    # Write timeout in seconds (float or null)
