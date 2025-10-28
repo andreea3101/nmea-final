@@ -25,6 +25,7 @@ class MovementPattern:
     
     # Pattern-specific parameters
     waypoints: List[Position] = None
+    loop_waypoints: bool = False
     circle_center: Position = None
     circle_radius: float = 1000.0  # meters
     random_walk_bounds: Tuple[float, float, float, float] = None  # lat_min, lat_max, lon_min, lon_max
@@ -36,8 +37,11 @@ class EnhancedVesselGenerator:
     def __init__(self, vessel_config: Dict):
         """Initialize vessel generator from configuration."""
         self.vessel_config = vessel_config
-        self.vessel_state = self._create_initial_vessel_state()
         self.movement_pattern = self._create_movement_pattern()
+        self.vessel_state = self._create_initial_vessel_state()
+
+        # Waypoint tracking
+        self.current_waypoint_index = 0
         
         # Movement tracking
         self.position_history: List[Tuple[datetime, Position]] = []
@@ -50,6 +54,7 @@ class EnhancedVesselGenerator:
         self.last_course_change = datetime.now()
         self.course_change_interval = timedelta(minutes=5)  # Change course every 5 minutes
         
+
     def _create_initial_vessel_state(self) -> VesselState:
         """Create initial vessel state from configuration."""
         config = self.vessel_config
@@ -61,6 +66,14 @@ class EnhancedVesselGenerator:
             pos_config.get('longitude', 0.0)
         )
         
+        initial_cog = config.get('initial_heading', 0.0)
+        initial_heading = config.get('initial_heading', 0)
+
+        if self.movement_pattern.pattern_type == 'waypoint' and self.movement_pattern.waypoints:
+            initial_bearing = position.bearing_to(self.movement_pattern.waypoints[0])
+            initial_cog = initial_bearing
+            initial_heading = int(initial_bearing)
+
         # Create vessel state
         vessel = create_vessel_state(
             mmsi=config['mmsi'],
@@ -70,8 +83,8 @@ class EnhancedVesselGenerator:
             callsign=config.get('callsign', ''),
             ship_type=ShipType(config.get('ship_type', 70)),
             sog=config.get('initial_speed', 0.0),
-            cog=config.get('initial_heading', 0.0),
-            heading=config.get('initial_heading', 0),
+            cog=initial_cog,
+            heading=initial_heading,
             nav_status=NavigationStatus(config.get('nav_status', 0))
         )
         
@@ -120,6 +133,7 @@ class EnhancedVesselGenerator:
             for wp in movement_config['waypoints']:
                 waypoints.append(Position(wp['latitude'], wp['longitude']))
             pattern.waypoints = waypoints
+            pattern.loop_waypoints = movement_config.get('loop', False)
         
         elif pattern.pattern_type == 'circular' and 'circle' in movement_config:
             circle_config = movement_config['circle']
@@ -143,12 +157,9 @@ class EnhancedVesselGenerator:
         # Apply movement variation
         self._apply_movement_variation(elapsed_seconds, current_time)
         
-        # Calculate new position based on movement pattern
-        new_position = self._calculate_new_position(elapsed_seconds)
-        
         # Update navigation data
         nav = self.vessel_state.navigation_data
-        nav.position = new_position
+        nav.position = self._calculate_new_position(elapsed_seconds)
         nav.timestamp = current_time.second
         
         # Add GPS noise
@@ -174,13 +185,14 @@ class EnhancedVesselGenerator:
         speed_noise = self.rng.gauss(0, self.movement_pattern.speed_variation * 0.1)
         nav.sog = max(0, base_speed + speed_noise)
         
-        # Course variation (periodic changes)
-        if current_time - self.last_course_change > self.course_change_interval:
-            base_course = self.vessel_config.get('initial_heading', 0.0)
-            course_noise = self.rng.gauss(0, self.movement_pattern.course_variation)
-            nav.cog = (base_course + course_noise) % 360.0
-            nav.heading = int(nav.cog) % 360
-            self.last_course_change = current_time
+        # Course variation (periodic changes) - should not apply to waypoint movement
+        if self.movement_pattern.pattern_type != 'waypoint':
+            if current_time - self.last_course_change > self.course_change_interval:
+                base_course = self.vessel_config.get('initial_heading', 0.0)
+                course_noise = self.rng.gauss(0, self.movement_pattern.course_variation)
+                nav.cog = (base_course + course_noise) % 360.0
+                nav.heading = int(nav.cog) % 360
+                self.last_course_change = current_time
         
         # Rate of turn (based on course changes)
         if len(self.position_history) > 1:
@@ -251,34 +263,44 @@ class EnhancedVesselGenerator:
         # Calculate new position
         return center.move_by_bearing_distance(new_bearing, radius)
     
-    def _waypoint_movement(self, position: Position, speed_knots: float, 
+    def _waypoint_movement(self, position: Position, speed_knots: float,
                           elapsed_seconds: float) -> Position:
-        """Calculate movement towards next waypoint."""
-        if not self.movement_pattern.waypoints:
+        """Calculate movement towards the next waypoint in sequence."""
+        waypoints = self.movement_pattern.waypoints
+        if not waypoints or self.current_waypoint_index >= len(waypoints):
             return position
-        
-        # Find closest waypoint
-        min_distance = float('inf')
-        target_waypoint = self.movement_pattern.waypoints[0]
-        
-        for waypoint in self.movement_pattern.waypoints:
-            distance = position.distance_to(waypoint)
-            if distance < min_distance:
-                min_distance = distance
-                target_waypoint = waypoint
-        
-        # Calculate bearing to target
-        bearing = position.bearing_to(target_waypoint)
-        
-        # Calculate movement
+
+        target_waypoint = waypoints[self.current_waypoint_index]
+        distance_to_waypoint = position.distance_to(target_waypoint)
+
         speed_ms = speed_knots * 0.514444
-        distance_meters = speed_ms * elapsed_seconds
-        
-        # Don't overshoot the waypoint
-        if distance_meters > min_distance:
-            return target_waypoint
-        
-        return position.move_by_bearing_distance(bearing, distance_meters)
+        distance_moved = speed_ms * elapsed_seconds
+
+        # Check if the vessel will reach or pass the waypoint in this step
+        if distance_moved >= distance_to_waypoint:
+            remaining_distance = distance_moved - distance_to_waypoint
+            position = target_waypoint
+
+            # Advance to the next waypoint
+            self.current_waypoint_index += 1
+            if self.current_waypoint_index >= len(waypoints):
+                if self.movement_pattern.loop_waypoints:
+                    self.current_waypoint_index = 0
+                else:
+                    return position  # End of path
+
+            # Set course to the new waypoint and move for the remaining distance
+            new_target_waypoint = waypoints[self.current_waypoint_index]
+            bearing = position.bearing_to(new_target_waypoint)
+            self.vessel_state.navigation_data.cog = bearing
+            self.vessel_state.navigation_data.heading = int(bearing)
+            return position.move_by_bearing_distance(bearing, remaining_distance)
+        else:
+            # Move towards the current waypoint
+            bearing = position.bearing_to(target_waypoint)
+            self.vessel_state.navigation_data.cog = bearing
+            self.vessel_state.navigation_data.heading = int(bearing)
+            return position.move_by_bearing_distance(bearing, distance_moved)
     
     def _random_walk_movement(self, position: Position, speed_knots: float, 
                              elapsed_seconds: float) -> Position:

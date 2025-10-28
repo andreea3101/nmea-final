@@ -307,10 +307,8 @@ class EnhancedSimulationEngine:
                     self.config.update_interval, current_time
                 )
                 
-                # Update AIS scheduler with new speed
-                self.ais_scheduler.update_vessel_intervals(
-                    mmsi, vessel_state.navigation_data.sog
-                )
+                # Update AIS scheduler with the new state
+                self.ais_scheduler.update_vessel_state(vessel_state)
                 
             except Exception as e:
                 self.logger.error(f"Error updating vessel {mmsi}: {e}")
@@ -342,8 +340,9 @@ class EnhancedSimulationEngine:
             # Get vessel data
             vessel_data = None
             
-            if vessel_mmsi in self.vessel_generators:
-                vessel_data = self.vessel_generators[vessel_mmsi].get_current_state()
+            # Prioritize getting the latest state from the scheduler
+            if vessel_mmsi in self.ais_scheduler.vessel_states:
+                vessel_data = self.ais_scheduler.vessel_states[vessel_mmsi]
             elif vessel_mmsi in self.base_stations:
                 vessel_data = self.base_stations[vessel_mmsi]
             elif vessel_mmsi in self.aids_to_navigation:

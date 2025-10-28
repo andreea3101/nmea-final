@@ -89,6 +89,7 @@ class AISMessageScheduler:
     def __init__(self):
         """Initialize AIS message scheduler."""
         self.vessel_schedules: Dict[int, VesselSchedule] = {}
+        self.vessel_states: Dict[int, VesselState] = {}
         self.global_message_queue: List[ScheduledMessage] = []
         self.last_cleanup = datetime.now()
         self.cleanup_interval = timedelta(minutes=5)
@@ -200,6 +201,18 @@ class AISMessageScheduler:
                                     MessagePriority.LOW, start_time + timedelta(seconds=45))
         
         self.vessel_schedules[mmsi] = schedule
+        self.vessel_states[mmsi] = vessel_state
+
+    def update_vessel_state(self, vessel_state: VesselState):
+        """Update the stored state of a vessel."""
+        mmsi = vessel_state.mmsi
+        if mmsi in self.vessel_states:
+            self.vessel_states[mmsi] = vessel_state
+
+            # Also update intervals based on the new state
+            self.update_vessel_intervals(
+                mmsi, vessel_state.navigation_data.sog
+            )
     
     def add_base_station(self, mmsi: int, start_time: Optional[datetime] = None):
         """Add a base station to the scheduling system."""

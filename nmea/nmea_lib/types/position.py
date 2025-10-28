@@ -124,7 +124,6 @@ class Position:
             math.sin(bearing_rad) * math.sin(distance_m / earth_radius) * math.cos(lat1_rad),
             math.cos(distance_m / earth_radius) - math.sin(lat1_rad) * math.sin(lat2_rad)
         )
-        import pdb; pdb.set_trace()
         return Position(math.degrees(lat2_rad), math.degrees(lon2_rad))
     
     def __str__(self) -> str:
